@@ -1,0 +1,7 @@
+# Minimal runtime dependencies for the orchestration and L6 shown here.
+# The private stage scripts additionally need ASR and translation clients.
+azure-cognitiveservices-speech>=1.40.0
+openai>=1.40.0
+requests>=2.31.0
+pydantic>=2.6.0
+yt-dlp>=2025.1.1
