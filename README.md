@@ -3,25 +3,22 @@
 Automated pipeline that turns a Chinese-language source video into an English-narrated
 long-form video: six stages from acquisition to a finished subtitle track.
 
-**This repository is a sanitized demo.** The full pipeline runs in production on a
-private repository; translation prompts, channel operations documents and per-video
-working data are not included here. What is included is the orchestration layer, one
-complete stage implementation (L6), and the dependency list — enough to read how the
-system is wired and how failures are contained.
+**This is a sanitized demo.** The production pipeline lives in a private repository;
+translation prompts, channel operations documents and per-video working data are not
+included here. What is included: the orchestration layer, the ASR stage, the TTS stage,
+the subtitle stage, and the dependency list — enough to run everything except the two
+script-editing stages that carry the prompting work.
 
 ## Stages
 
-| Stage | What it does | Artifact it leaves behind |
-|---|---|---|
-| L1 | Fetch source, apply duration / play-count filters | `meta.json`, `source.mp4` |
-| L2 | ASR transcription | `raw_transcript.txt` |
-| L3 | Chinese edit: cleanup, character-to-English name map, structure | `edited_story.md`, `name_map.json` |
-| L4 | Sentence-level translation plus an audit pass (source fidelity, name consistency, pronouns) | `english_script.txt`, `l4_audit.json` |
-| L5 | TTS narration with word-level timings | `narration.mp3`, `word_timestamps.json` |
-| L6 | Subtitle track built from those timings | `subtitles.srt` |
-
-Stage scripts 1–5 are private. `scripts/run_pipeline.py` (the orchestrator) and
-`scripts/6_compose.py` (a complete stage) are shown in full.
+| Stage | What it does | Artifact it leaves behind | In this repo |
+|---|---|---|---|
+| L1 | Fetch source, apply duration / play-count filters | `meta.json`, `source.*` | private |
+| L2 | Streaming ASR, 20-minute chunks | `raw_transcript.txt` | `scripts/2_transcribe.py` |
+| L3 | Chinese edit: cleanup, name map, structure | `edited_story.md`, `name_map.json` | private |
+| L4 | Sentence-level translation plus an audit pass (source fidelity, name consistency, pronouns) | `english_script.txt`, `l4_audit.json` | private |
+| L5 | TTS narration with word-level timings | `narration.mp3`, `word_timestamps.json` | `scripts/5_tts_azure.py` |
+| L6 | Subtitle track built from those timings | `subtitles.srt` | `scripts/6_compose.py` |
 
 ## Design decisions
 
@@ -33,8 +30,13 @@ Stage scripts 1–5 are private. `scripts/run_pipeline.py` (the orchestrator) an
 - **Subtitle timing comes from the TTS word timings**, so captions cannot drift
   against the narration. L6 groups words into 7-word cues and splits longer cues on a
   word boundary, never mid-phrase.
+- **Chunks are concatenated as PCM, then encoded once.** Encoding every chunk to MP3
+  and stream-copying them adds encoder padding at each boundary that Azure's word
+  timestamps do not account for — subtitles drift a little more with every chunk. L5
+  keeps chunks as 16 kHz mono PCM and encodes the final `narration.mp3` in one pass;
+  the chunk offset advances by measured PCM duration, not by the last word's end time.
 - **Deterministic output formatting**: SRT timestamps are rendered from float seconds
-  with fixed-width fields, so a re-run produces a byte-identical track.
+  with fixed-width fields, so a re-run produces an identical track.
 
 ## Read the orchestration without running anything
 
@@ -43,12 +45,15 @@ python scripts/run_pipeline.py https://www.bilibili.com/video/BVxxxxxxxxxx --dry
 ```
 
 The dry run prints the exact command for each stage. A real run needs the private
-stage scripts and API credentials (ASR, translation model, Azure Speech).
+stage scripts and three sets of credentials (ASR, translation model, Azure Speech),
+all read from environment variables — no keys are stored in the repository.
 
 ## Layout
 
 ```
 scripts/run_pipeline.py   orchestrator: stage wiring, resume, audit gate
+scripts/2_transcribe.py   L2: chunked streaming ASR
+scripts/5_tts_azure.py    L5: chunked TTS, word/punctuation boundaries, PCM concat
 scripts/6_compose.py      L6: word timings -> SRT cues
 requirements.txt          minimal runtime dependencies
 ```
